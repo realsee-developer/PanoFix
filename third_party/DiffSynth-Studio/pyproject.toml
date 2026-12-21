@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diffsynth"
+version = "2.1.8+panofix"
+description = "PanoFix subset of DiffSynth-Studio"
+authors = [{name = "ModelScope Team"}]
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10.1"
+dependencies = [
+    "torch>=2.6", "torchvision", "transformers>=4.57,<5", "imageio", "safetensors",
+    "einops", "sentencepiece", "protobuf", "modelscope", "huggingface-hub",
+    "numpy", "pillow", "tqdm", "pandas", "accelerate", "peft"
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+]
+
+[tool.setuptools.packages.find]
+where = ["./"]
+include = ["diffsynth", "diffsynth.*"]
+
+[project.optional-dependencies]
+training = ["lpips>=0.1.4", "wandb", "scikit-image"]
+
+[tool.setuptools]
+include-package-data = true
