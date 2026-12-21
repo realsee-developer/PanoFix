@@ -6,8 +6,6 @@ PanoFix restores a degraded panoramic render using a posed reference panorama.
 A Poisson scaffold supplies the target layout. Plücker rays tie the target
 and the reference to their respective camera poses.
 
-[Project page files](https://github.com/realsee-developer/PanoFix/tree/codex/project-page) ·
-[Paper PDF](https://github.com/realsee-developer/PanoFix/blob/codex/project-page/PanoFix.pdf) ·
 [Model weights](https://huggingface.co/RealseeTechnology/PanoFix) · [Inference](infer.py) · [Training](training)
 
 ## Run inference
@@ -50,8 +48,7 @@ Use a new output filename for each run.
 
 The demo produces a 2048 × 1024 PNG with seed 42. Each of the 50 denoising
 steps blends predictions at 0° and 180° longitude, giving 100 model calls.
-The VAE decodes with horizontal wraparound. The 4K tour textures are enhanced
-for display and the interactive Gaussian scenes are separate demo assets.
+The VAE decodes with horizontal wraparound.
 
 ## Model and training
 
@@ -86,22 +83,6 @@ bash training/train.sh models/FLUX.2-klein-4B data/train.json data/eval.json out
 The example defaults to offline W&B logging. Evaluation and perceptual loss
 require LPIPS weights. Training data, base weights and the trained adapter
 are excluded from Git.
-
-## Preview the project page locally
-
-The static site lives on the separate `codex/project-page` branch. Fetch
-that branch only when you need the full demo. To clone only the code, use
-`git clone --single-branch --branch main git@github.com:realsee-developer/PanoFix.git`.
-
-```bash
-git fetch origin refs/heads/codex/project-page
-git worktree add --detach ../PanoFix-site FETCH_HEAD
-python -m http.server 8173 --bind 127.0.0.1 --directory ../PanoFix-site
-```
-
-Open [the introduction](http://127.0.0.1:8173/) or go straight to
-[the Gaussian walkthrough](http://127.0.0.1:8173/#walks). Use a WebGL 2
-browser. Drag to turn and move with WASD, the floor plan or the touch joystick.
 
 ## Licenses
 
