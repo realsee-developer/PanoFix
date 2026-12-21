@@ -8,7 +8,7 @@ and the reference to their respective camera poses.
 
 [Project page files](https://github.com/realsee-developer/PanoFix/tree/codex/project-page) ·
 [Paper PDF](https://github.com/realsee-developer/PanoFix/blob/codex/project-page/PanoFix.pdf) ·
-[Inference](infer.py) · [Training](training)
+[Model weights](https://huggingface.co/RealseeTechnology/PanoFix) · [Inference](infer.py) · [Training](training)
 
 ## Run inference
 
@@ -24,7 +24,13 @@ python -m pip install -r requirements.txt
 
 Provide a local [FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)
 snapshot with the tokenizer, two text encoder shards, transformer and VAE.
-The PanoFix adapter checkpoint is distributed separately from this repository.
+Request access to the [PanoFix adapter](https://huggingface.co/RealseeTechnology/PanoFix).
+Once approved, sign in to Hugging Face and run
+
+```bash
+hf download RealseeTechnology/PanoFix step-9000.safetensors --local-dir checkpoints
+```
+
 The demo loader checks the SHA-256 digest of `step-9000.safetensors` before loading it.
 
 ```bash
@@ -99,7 +105,15 @@ browser. Drag to turn and move with WASD, the floor plan or the touch joystick.
 
 ## Licenses
 
-See [LICENSE](LICENSE) for the project code and the
-[DiffSynth-Studio notices](third_party/DiffSynth-Studio/README.md) for the
-adapted components. The project page includes separate notices for Three.js
-and its fonts. Model weights, datasets and captured scenes are separate assets.
+Copyright (c) 2026 如视 Realsee
+
+The original PanoFix code and the PanoFix adapter weights are licensed under
+[Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/).
+See [LICENSE](LICENSE) for the full terms.
+
+Third-party components retain their own licenses. See the
+[DiffSynth-Studio notices](third_party/DiffSynth-Studio/README.md) and
+[Apache 2.0 license](third_party/DiffSynth-Studio/LICENSE) for the upstream
+code and adapted training examples. The FLUX.2 base model is distributed
+separately under its own license. The project page includes separate notices
+for Three.js and its fonts. Datasets and captured scenes are separate assets.
