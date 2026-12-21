@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PanoFix — Scaffold-Conditioned Restoration for Poisson-Rendered Panoramas</title>
+  <meta name="description" content="Explore PanoFix in 360°. Compare Poisson renderings, restored panoramas and ground truth from the same viewpoint. AAAI 2027.">
+  <link rel="icon" href="assets/orbit.svg?v=sparse1">
+  <link rel="preload" href="assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" as="image" href="assets/wall/poisson.webp?v=erp3" media="(min-width: 761px)">
+  <link rel="preload" as="image" href="assets/wall/poisson-sm.webp?v=erp3" media="(max-width: 760px)">
+  <link rel="stylesheet" href="site.css?v=results1">
+  <link rel="stylesheet" href="entry.css?v=erp3">
+  <link rel="stylesheet" href="dataset.css?v=erp2">
+  <script type="module" src="dataset.js?v=erp2"></script>
+  <script type="module" src="entry.js?v=erp3"></script>
+  <script src="site.js?v=wall1" defer></script>
+  <script src="viewer.js?v=results1" defer></script>
+</head>
+<body id="overview">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="paper" viewBox="0 0 24 24"><path d="M14 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V8zm0 0v6h6M8 12h8m-8 4h6"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+  <symbol id="weights" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="datasetIcon" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8.5" ry="3.5"/><path d="M3.5 5.5v13a8.5 3.5 0 0 0 17 0v-13M3.5 12a8.5 3.5 0 0 0 17 0"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="split" viewBox="0 0 24 24"><path d="M12 2v20M8 5H4q-2 0-2 2v10q0 2 2 2h4m8-14h4q2 0 2 2v10q0 2-2 2h-4"/></symbol>
+  <symbol id="lens" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="m6 4 13 8-13 8z" fill="currentColor"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+  <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M9 20v-5H4m11 5v-5h5"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 4v6h6"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></symbol>
+
+  <symbol id="prev" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.5" ry="9"/><path d="M3 12h18"/></symbol>
+  <symbol id="cite" viewBox="0 0 24 24"><path d="M10 6H4v7h5c0 3-1 4-4 5M20 6h-6v7h5c0 3-1 4-4 5" stroke-width="2" /></symbol>
+</svg>
+<section id="entry" aria-label="Twelve Realsee3D panorama comparisons">
+  <canvas id="entryView" role="img" aria-label="Twelve full 360° panoramas rotate horizontally and transition together from Poisson Mesh to PanoFix to 3D Gaussian Splatting. Each view keeps the same camera position across stages."></canvas>
+  <div class="entryTop">
+    <div class="entryBrand"><img src="assets/orbit.svg?v=sparse1" alt="">PanoFix<span class="partner"><img class="realsee" src="assets/realsee-white.png" alt="Realsee" width="6000" height="2919"></span></div>
+    <a href="#project" id="skipEntry">Project page <svg><use href="#down"/></svg></a>
+  </div>
+  <div class="entryBottom">
+    <div class="orbitLayers" role="group" aria-label="Panorama stage">
+      <button aria-pressed="true" data-step="0">Poisson Mesh</button>
+      <svg aria-hidden="true"><use href="#next"/></svg>
+      <button aria-pressed="false" data-step="1">PanoFix</button>
+      <svg aria-hidden="true"><use href="#next"/></svg>
+      <button aria-pressed="false" data-step="2">3DGS</button>
+    </div>
+    <button id="spinToggle" aria-label="Pause animation" aria-controls="entryView"><svg aria-hidden="true"><use href="#pause"/></svg></button>
+  </div>
+</section>
+<header id="project" tabindex="-1" aria-labelledby="title">
+  <img class="projectLogo" src="assets/orbit.svg?v=sparse1" alt="">
+  <div class="venue">Accepted to AAAI 2027</div>
+  <h1 id="title"><span>PanoFix</span>: <wbr><b>Scaffold-Conditioned</b> Restoration for <b>Poisson-Rendered</b> Panoramas</h1>
+  <p class="summary">PanoFix uses a nearby panorama to restore a full 360° view while preserving the layout of a rough 3D reconstruction.</p>
+  <div class="authors" role="group" aria-label="Authors">
+    <div><span>Yuntian Wang<sup>1</sup></span> <span>Chunyu Lin<sup>1*</sup></span> <span>Jiyuan Wang<sup>1</sup></span> <span>Zhijie Shen<sup>1</sup></span> <span>Jiawei Jiang<sup>2</sup></span></div>
+    <div><span>Jianfeng Xuan<sup>1</sup></span> <span>Linyuan Li<sup>2</sup></span> <span>Xi Li<sup>2</sup></span> <span>Tong Rao<sup>2</sup></span> <span>Cihui Pan<sup>2*</sup></span></div>
+    <p><span><sup>1</sup> Beijing Jiaotong University</span><span class="affiliation"><sup>2</sup> <img class="realsee" src="assets/realsee.png" alt="Realsee" width="6000" height="2919"></span><span><sup>*</sup> Corresponding authors</span></p>
+  </div>
+  <nav aria-label="Project resources">
+    <a href="https://github.com/realsee-developer/PanoFix/blob/gh-pages/PanoFix.pdf" target="_blank" rel="noopener" title="Paper on GitHub"><svg><use href="#paper"/></svg>Paper</a>
+    <a href="https://github.com/realsee-developer/PanoFix" target="_blank" rel="noopener" title="PanoFix source code"><svg><use href="#code"/></svg>GitHub</a>
+    <a href="https://huggingface.co/RealseeTechnology/PanoFix" target="_blank" rel="noopener" title="PanoFix model weights"><svg><use href="#weights"/></svg>Hugging Face</a>
+    <a href="https://dataset.realsee.ai/" target="_blank" rel="noopener" title="Realsee3D dataset"><svg><use href="#datasetIcon"/></svg>Realsee3D</a>
+    <a href="#citation"><svg><use href="#cite"/></svg>Citation</a>
+  </nav>
+  <nav class="demos" aria-label="Interactive demos">
+    <a href="#dataset"><svg><use href="#datasetIcon"/></svg>Dataset</a>
+    <a href="#demo"><svg><use href="#split"/></svg>Compare</a>
+  </nav>
+</header>
+<main>
+  <section id="dataset" class="content" aria-labelledby="datasetTitle">
+    <h2 id="datasetTitle">The PanoFix Dataset</h2>
+    <p class="lead">We built <strong>over 90,000 training and evaluation triplets</strong> from 274,810 RGB-D panoramas across 9,000 synthetic indoor scenes in <a href="https://dataset.realsee.ai/" target="_blank" rel="noopener">Realsee3D<svg><use href="#arrow"/></svg></a>.</p>
+    <article id="triplets">
+      <div class="sampleTop">
+        <h3>From mesh to panoramas</h3>
+        <div role="group" aria-label="Synthetic scene">
+          <button aria-pressed="false">Scene 01012</button><button aria-pressed="true">Scene 01519</button><button aria-pressed="false">Scene 02524</button>
+        </div>
+      </div>
+      <p>Each dashed line connects a panorama to its camera position. Select a panorama to compare all three full 360° images.</p>
+      <div id="houseStage">
+        <canvas id="houseCanvas" tabindex="0" aria-label="3D scene mesh. Drag or use arrow keys to rotate."></canvas>
+        <div id="housePins"></div>
+        <div id="houseStatus" role="status">Loading scene…</div>
+        <div class="houseControls">
+          <button id="replayHouse" aria-label="Replay panorama animation" title="Replay"><svg><use href="#play"/></svg></button>
+          <button id="showPins" aria-label="Show panoramas" aria-pressed="true" title="Show or hide panoramas"><svg><use href="#globe"/></svg></button>
+          <button id="houseOut" aria-label="Zoom out of mesh">−</button>
+          <button id="houseIn" aria-label="Zoom into mesh">+</button>
+          <button id="houseHome" aria-label="Reset mesh view"><svg><use href="#reset"/></svg></button>
+        </div>
+        <div id="houseCount"></div>
+      </div>
+      <div class="pairTop">
+        <h3>Panorama triplets</h3>
+        <div class="pairControls">
+          <button id="prevPair" aria-label="Previous triplet"><svg><use href="#prev"/></svg></button>
+          <span id="pairNumber" aria-live="polite"></span>
+          <button id="nextPair" aria-label="Next triplet"><svg><use href="#next"/></svg></button>
+        </div>
+      </div>
+      <p>The Poisson render and ground truth share a camera position. The reference comes from a nearby viewpoint. Target RGB is excluded from texture baking and model inputs.</p>
+      <div class="sampleGrid"></div>
+    </article>
+    <dialog id="sampleDialog" aria-labelledby="sampleTitle">
+      <div class="sampleHeading">
+        <strong id="sampleTitle"></strong>
+        <button id="closeSample" aria-label="Close panorama"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      </div>
+      <div id="sampleStage">
+        <img width="2048" height="1024" hidden alt="">
+        <span role="status">Loading…</span>
+      </div>
+      <div class="sampleFooter">
+        <div role="group" aria-label="Panorama layer"></div>
+      </div>
+    </dialog>
+  </section>
+
+  <section id="demo" aria-label="Interactive panorama comparison">
+    <h2>Panorama Restoration</h2>
+    <div id="viewer" data-mode="split">
+      <div id="stage" tabindex="0" role="group" aria-label="Room panorama. Drag or use the arrow keys to look around. Use plus and minus to zoom.">
+        <canvas id="panorama"></canvas>
+        <div class="fallback" hidden><div></div><div></div></div>
+      </div>
+      <div class="label left"><i></i><span>Poisson render</span></div>
+      <div class="label right"><i></i><span>PanoFix</span></div>
+      <div id="divider" role="slider" tabindex="0" aria-label="Comparison position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+        <span><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/></svg></span>
+      </div>
+      <div id="loupe" tabindex="0" aria-label="Drag lens or use arrow keys to move it" role="group"></div>
+      <div class="hud">
+        <div class="sceneName"><span id="counter">01 / 08</span><span id="point" aria-live="polite">Bedroom</span></div>
+        <div class="controls">
+          <button id="rotate" aria-label="Cycle through viewpoints" title="Cycle through viewpoints" aria-pressed="false"><svg><use href="#play"/></svg><span>Auto</span></button>
+          <button id="out" aria-label="Zoom out" title="Zoom out">−</button><button id="in" aria-label="Zoom in" title="Zoom in">+</button>
+          <button id="home" aria-label="Reset view" title="Reset view"><svg><use href="#reset"/></svg></button>
+          <button id="expandView" aria-label="Full screen" title="Full screen"><svg><use href="#expand"/></svg></button>
+        </div>
+      </div>
+      <div id="loading" role="status">Loading panorama…</div>
+    </div>
+
+    <div class="tools">
+      <div class="select-room">
+        <button id="prevRoom" aria-label="Previous room"><svg><use href="#prev"/></svg></button>
+        <div class="scenes" role="group" aria-label="Viewpoint">
+        <button data-scene="01519_34" data-yaw="-32" data-pitch="-17" data-split="test" aria-pressed="true" aria-label="Bedroom · 01519 / 34" title="Bedroom · 01519 / 34"><img src="assets/synthetic/01519_34-thumb.webp" alt=""><span>Bedroom</span></button>
+        <button data-scene="01519_21" data-yaw="12" data-pitch="-15" data-split="test" aria-pressed="false" aria-label="Dining room · 01519 / 21" title="Dining room · 01519 / 21"><img src="assets/synthetic/01519_21-thumb.webp" alt=""><span>Dining room</span></button>
+        <button data-scene="01519_29" data-yaw="-130" data-pitch="4" data-split="test" aria-pressed="false" aria-label="Balcony · 01519 / 29" title="Balcony · 01519 / 29"><img src="assets/synthetic/01519_29-thumb.webp" alt=""><span>Balcony</span></button>
+        <button data-scene="01012_28" data-yaw="12" data-pitch="-26" data-split="train" aria-pressed="false" aria-label="Dining nook · 01012 / 28" title="Dining nook · 01012 / 28"><img src="assets/synthetic/01012_28-thumb.webp" alt=""><span>Dining nook</span></button>
+        <button data-scene="01012_20" data-yaw="119" data-pitch="4" data-split="train" aria-pressed="false" aria-label="Entryway · 01012 / 20" title="Entryway · 01012 / 20"><img src="assets/synthetic/01012_20-thumb.webp" alt=""><span>Entryway</span></button>
+        <button data-scene="01012_27" data-yaw="-88" data-pitch="9" data-split="test" aria-pressed="false" aria-label="Lounge · 01012 / 27" title="Lounge · 01012 / 27"><img src="assets/synthetic/01012_27-thumb.webp" alt=""><span>Lounge</span></button>
+        <button data-scene="02524_04" data-yaw="104" data-pitch="-8" data-split="train" aria-pressed="false" aria-label="Living room · 02524 / 04" title="Living room · 02524 / 04"><img src="assets/synthetic/02524_04-thumb.webp" alt=""><span>Living room</span></button>
+        <button data-scene="02524_09" data-yaw="-36" data-pitch="17" data-split="train" aria-pressed="false" aria-label="Kitchen · 02524 / 09" title="Kitchen · 02524 / 09"><img src="assets/synthetic/02524_09-thumb.webp" alt=""><span>Kitchen</span></button>
+        </div>
+        <button id="nextRoom" aria-label="Next room"><svg><use href="#next"/></svg></button>
+      </div>
+      <div class="options">
+        <div class="modes" role="group" aria-label="Comparison tool">
+          <button data-mode="split" aria-pressed="true"><svg><use href="#split"/></svg>Split</button>
+          <button data-mode="lens" aria-pressed="false"><svg><use href="#lens"/></svg>Lens</button>
+        </div>
+        <label class="pick"><select aria-label="Images to compare" id="compare">
+          <option value="raw,restored">Render vs. PanoFix</option>
+          <option value="seam,restored">Check seam</option>
+          <option value="restored,gt">PanoFix vs. GT</option>
+          <option value="raw,gt">Render vs. GT</option>
+          <option value="restored,restored">PanoFix only</option>
+        </select><svg><use href="#down"/></svg></label>
+      </div>
+    </div>
+    <p class="note" id="guide"><b>Drag to look around. Move the divider to compare.</b> <span id="exampleSplit"></span> PanoFix uses a Poisson render and a nearby reference panorama for 50 steps at 2048 × 1024.</p>
+    <p id="wrapNote" class="note" hidden>The panorama seam is centered here. PanoFix combines predictions at 0° and 180° and wraps the image edges during decoding.</p>
+  </section>
+
+  <section id="method" class="content">
+    <h2>How PanoFix Works</h2>
+    <div class="how">
+      <div class="restorations" role="region" aria-roledescription="carousel" aria-label="PanoFix restorations">
+        <div class="model">
+          <canvas id="sphere" role="img" aria-label="Rotating PanoFix panorama"></canvas>
+          <img id="sphereFallback" alt="PanoFix restoration" hidden>
+        </div>
+        <div id="modelName"></div>
+        <div class="resultControls">
+          <button id="resultPrev" aria-label="Previous restoration"><svg><use href="#prev"/></svg></button>
+          <div id="resultDots" role="group" aria-label="Choose a restoration"></div>
+          <button id="resultNext" aria-label="Next restoration"><svg><use href="#next"/></svg></button>
+          <button id="orbit" aria-label="Pause slideshow"><svg><use href="#pause"/></svg></button>
+        </div>
+      </div>
+      <ol class="stages">
+        <li><b>01</b><span>Anchor the view<small>A textured Poisson mesh gives the target layout, even where walls break up and furniture loses its shape. The Target-Aligned Cue Adapter gates these spatial cues at each denoising step.</small></span></li>
+        <li><b>02</b><span>Bring in a reference<small>A nearby panorama supplies color, lighting and material details. Plücker rays express viewing directions and camera positions in a shared coordinate frame.</small></span></li>
+        <li><b>03</b><span>Restore the panorama<small>Starting from noise, the diffusion transformer combines both views to generate a full 360° image at the target camera. Compare it with the ground truth in the viewer.</small></span></li>
+      </ol>
+    </div>
+  </section>
+  <section id="results" class="content">
+    <h2>Quantitative Results</h2>
+    <p class="lead">The paper evaluates 500 real and 500 synthetic targets with target photographs held out. Novel-view evaluation also excludes target depth from reconstruction.</p>
+    <div class="tabs" role="group" aria-label="Evaluation set"><button aria-pressed="true">Real</button><button aria-pressed="false">Synthetic</button><button aria-pressed="false">Novel views</button></div>
+    <table>
+      <caption>Full panorama metrics from the paper</caption>
+      <thead><tr><th>Method</th><th>PSNR ↑</th><th>SSIM ↑</th><th>LPIPS ↓</th></tr></thead><tbody></tbody>
+    </table>
+    <p class="note" id="finding" aria-live="polite"></p>
+  </section>
+  <section id="citation" class="content">
+    <div class="row"><h2>BibTeX</h2><button id="copyText"><svg><use href="#copy"/></svg><span aria-live="polite">Copy BibTeX</span></button></div>
+    <pre><code>@inproceedings{wang2027panofix,
+  title     = {{PanoFix}: Scaffold-Conditioned Restoration for Poisson-Rendered Panoramas},
+  author    = {Wang, Yuntian and Lin, Chunyu and Wang, Jiyuan and Shen, Zhijie and
+               Jiang, Jiawei and Xuan, Jianfeng and Li, Linyuan and Li, Xi and
+               Rao, Tong and Pan, Cihui},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  year      = {2027}
+}</code></pre>
+  </section>
+</main>
+<footer>
+  <a href="#project"><img src="assets/orbit.svg?v=sparse1" alt="">PanoFix</a>
+  <a href="#method">Method</a><a href="#results">Results</a>
+  <a href="#overview">Back to panorama ↑</a>
+</footer>
+</body>
+</html>
