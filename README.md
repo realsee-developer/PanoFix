@@ -57,9 +57,8 @@ The VAE decodes with horizontal wraparound.
 - [FLUX.2 pipeline](third_party/DiffSynth-Studio/diffsynth/pipelines/flux2_image.py)
 - [Training module](training/train_1218_plucker.py) and [loss](training/loss_denoising_plucker.py)
 
-The checkpoint uses rank-32 LoRA, a 128-wide Plücker adapter and 256-wide
-cue adapters. The checkpoint registers cue indices 15, 30 and 45. Klein 4B
-has 20 single-stream blocks, so only zero-based index 15 executes.
+The checkpoint uses rank-32 LoRA, a 128-wide Plücker adapter and a 256-wide
+cue adapter at single-stream block index 15 (zero-based).
 
 For the training example, install the training extras and supply your own
 training and validation manifests. Each JSON array contains records with
