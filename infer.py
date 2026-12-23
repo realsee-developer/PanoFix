@@ -97,13 +97,12 @@ def add_seam_support(pipe):
 
     def both_edits(pipe, edit_image, edit_image_auto_resize):
         assert edit_image_auto_resize and len(edit_image) == 2
-        # Move the seam *before* resizing. Cropped edit tokens would miss
-        # conditioning pixels right at longitude +/-180 if rolled afterwards.
+        # Rotate both full panoramas before encoding either view.
         shifted = [ImageChops.offset(im, im.width // 2, 0) for im in edit_image]
         second = encode(pipe, shifted, True)
         first = encode(pipe, edit_image, True)
         assert torch.equal(first["edit_image_ids"], second["edit_image_ids"])
-        assert second["edit_latents"].shape[1] == 2 * 46 * 90
+        assert first["edit_grid_sizes"] == second["edit_grid_sizes"]
         state.clear()
         state.update(edit=second["edit_latents"], count=0)
         return first
@@ -113,13 +112,10 @@ def add_seam_support(pipe):
     def two_views(latents, edit_latents, plucker_image_tokens, **kw):
         assert kw["progress_id"] == state["count"]
         if state["count"] == 0:
-            a, b, c = plucker_image_tokens.split([8192, 4140, 4140], 1)
+            grids = (kw["target_grid_size"], *kw["edit_grid_sizes"])
+            rays = plucker_image_tokens.split([h * w for h, w in grids], dim=1)
             state["rays"] = torch.cat(
-                [
-                    roll_tokens(a, 64, 128),
-                    roll_tokens(b, 46, 90),
-                    roll_tokens(c, 46, 90),
-                ],
+                [roll_tokens(tokens, h, w) for tokens, (h, w) in zip(rays, grids)],
                 1,
             )
             assert torch.equal(
@@ -175,7 +171,8 @@ def restore(pipe, raw, reference, target_cam, reference_cam):
         with Image.open(path) as im:
             images.append(im.convert("RGB").resize(size, Image.Resampling.BILINEAR))
     unit = Flux2Unit_EditImageEmbedder()
-    sizes = [size] + [unit.edit_image_auto_resize(im).size for im in images]
+    sizes = [size] + [unit.edit_image_auto_resize(im, preserve_extent=i == 0).size
+                      for i, im in enumerate(images)]
     geometry = []
     for cam, (w, h) in zip((target_cam, target_cam, reference_cam), sizes):
         rays = (

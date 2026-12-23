@@ -133,8 +133,10 @@ class Flux2ImageTrainingModulePlucker(Flux2ImageTrainingModule):
             all_tokens.append(input_tokens)
 
         edit_embedder = self.get_edit_image_embedder()
-        for image, raw_path in zip(edit_images, raw_paths):
-            resized_image = edit_embedder.edit_image_auto_resize(image)
+        for i, (image, raw_path) in enumerate(zip(edit_images, raw_paths)):
+            resized_image = edit_embedder.edit_image_auto_resize(
+                image, preserve_extent=self.use_cue_adapter and i == 0
+            )
             width, height = resized_image.size
             tokens = self.build_single_plucker_tokens(raw_path, height, width)
             if tokens is not None:

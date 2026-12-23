@@ -491,7 +491,7 @@ class Flux2Unit_EditImageEmbedder(PipelineUnit):
     def __init__(self):
         super().__init__(
             input_params=("edit_image", "edit_image_auto_resize"),
-            output_params=("edit_latents", "edit_image_ids"),
+            output_params=("edit_latents", "edit_image_ids", "edit_grid_sizes"),
             onload_model_names=("vae",)
         )
 
@@ -514,8 +514,14 @@ class Flux2Unit_EditImageEmbedder(PipelineUnit):
         image = torchvision.transforms.functional.center_crop(image, (target_height, target_width))
         return image
 
-    def edit_image_auto_resize(self, edit_image):
+    def edit_image_auto_resize(self, edit_image, *, preserve_extent=False):
         calculated_width, calculated_height = self.calculate_dimensions(1024 * 1024, edit_image.size[0] / edit_image.size[1])
+        if preserve_extent:
+            # Center cropping a rounded ERP size would discard longitudes at the seam.
+            return torchvision.transforms.functional.resize(
+                edit_image, (calculated_height, calculated_width),
+                interpolation=torchvision.transforms.InterpolationMode.BILINEAR,
+            )
         return self.crop_and_resize(edit_image, calculated_height, calculated_width)
     
     def process_image_ids(self, image_latents, scale=10):
@@ -541,26 +547,27 @@ class Flux2Unit_EditImageEmbedder(PipelineUnit):
         pipe.load_models_to_device(self.onload_model_names)
         if isinstance(edit_image, Image.Image):
             edit_image = [edit_image]
-        resized_edit_image, edit_latents = [], []
-        for image in edit_image:
+        edit_latents = []
+        use_cue = getattr(pipe.dit, "cue_adapters", None) is not None
+        for index, image in enumerate(edit_image):
             # Preprocess
             if edit_image_auto_resize is None or edit_image_auto_resize:
-                image = self.edit_image_auto_resize(image)
-            resized_edit_image.append(image)
+                image = self.edit_image_auto_resize(image, preserve_extent=use_cue and index == 0)
             # Encode
             image = pipe.preprocess_image(image)
             latents = pipe.vae.encode(image)
             edit_latents.append(latents)
         edit_image_ids = self.process_image_ids(edit_latents).to(pipe.device)
+        edit_grid_sizes = tuple(tuple(x.shape[-2:]) for x in edit_latents)
         edit_latents = torch.concat([rearrange(latents, "B C H W -> B (H W) C") for latents in edit_latents], dim=1)
-        return {"edit_latents": edit_latents, "edit_image_ids": edit_image_ids}
+        return {"edit_latents": edit_latents, "edit_image_ids": edit_image_ids, "edit_grid_sizes": edit_grid_sizes}
 
 
 class Flux2Unit_ImageIDs(PipelineUnit):
     def __init__(self):
         super().__init__(
             input_params=("height", "width"),
-            output_params=("image_ids",),
+            output_params=("image_ids", "target_grid_size"),
         )
 
     def prepare_latent_ids(self, height, width):
@@ -578,8 +585,9 @@ class Flux2Unit_ImageIDs(PipelineUnit):
         return latent_ids
 
     def process(self, pipe: Flux2ImagePipeline, height, width):
-        image_ids = self.prepare_latent_ids(height // 16, width // 16).to(pipe.device)
-        return {"image_ids": image_ids}
+        target_grid_size = (height // 16, width // 16)
+        image_ids = self.prepare_latent_ids(*target_grid_size).to(pipe.device)
+        return {"image_ids": image_ids, "target_grid_size": target_grid_size}
 
 
 class Flux2Unit_Inpaint(PipelineUnit):
@@ -617,11 +625,12 @@ def model_fn_flux2(
     extra_text_embedding=None,
     use_gradient_checkpointing=False,
     use_gradient_checkpointing_offload=False,
+    target_grid_size=None,
+    edit_grid_sizes=(),
     **kwargs,
 ):
     image_seq_len = latents.shape[1]
     if edit_latents is not None:
-        image_seq_len = latents.shape[1]
         latents = torch.concat([latents, edit_latents], dim=1)
         image_ids = torch.concat([image_ids, edit_image_ids], dim=1)
     embedded_guidance = torch.tensor([embedded_guidance], device=latents.device)
@@ -639,6 +648,8 @@ def model_fn_flux2(
         img_ids=image_ids,
         plucker_image_tokens=plucker_image_tokens,
         image_seq_len=image_seq_len,
+        target_grid_size=target_grid_size,
+        edit_grid_sizes=edit_grid_sizes,
         kv_cache=kv_cache,
         use_gradient_checkpointing=use_gradient_checkpointing,
         use_gradient_checkpointing_offload=use_gradient_checkpointing_offload,

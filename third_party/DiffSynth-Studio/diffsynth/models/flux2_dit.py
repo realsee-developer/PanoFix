@@ -145,6 +145,25 @@ class Flux2PluckerResidualAdapter(nn.Module):
         return image_hidden_states + delta
 
 
+def aligned_degraded_tokens(image_tokens, image_seq_len, target_grid_size, edit_grid_sizes):
+    """Read only the first edit and align its row-major features to the target."""
+    if not target_grid_size or not edit_grid_sizes:
+        raise ValueError("TACA requires the target and degraded image grids")
+    if any(h <= 0 or w <= 0 for h, w in (target_grid_size, *edit_grid_sizes)):
+        raise ValueError("TACA grid dimensions must be positive")
+    lengths = [h * w for h, w in edit_grid_sizes]
+    if (math.prod(target_grid_size) != image_seq_len
+            or image_seq_len + sum(lengths) != image_tokens.shape[1]):
+        raise ValueError("TACA grid sizes do not match the target and edit token counts")
+
+    degraded = image_tokens[:, image_seq_len:image_seq_len + lengths[0]]
+    if edit_grid_sizes[0] == target_grid_size:
+        return degraded
+    features = degraded.transpose(1, 2).unflatten(2, edit_grid_sizes[0])
+    aligned = F.interpolate(features, size=target_grid_size, mode="bilinear", align_corners=False)
+    return aligned.flatten(2).transpose(1, 2)
+
+
 class TargetAlignedCueAdapter(nn.Module):
     """
     Target-aligned cue adapter that uses degraded image features to guide target denoising.
@@ -1041,6 +1060,8 @@ class Flux2DiT(torch.nn.Module):
         kv_cache = None,
         use_gradient_checkpointing=False,
         use_gradient_checkpointing_offload=False,
+        target_grid_size: Optional[Tuple[int, int]] = None,
+        edit_grid_sizes: Tuple[Tuple[int, int], ...] = (),
     ):
         # 0. Handle input arguments
         if joint_attention_kwargs is not None:
@@ -1115,14 +1136,14 @@ class Flux2DiT(torch.nn.Module):
                 hidden_states = torch.cat([hidden_states[:, :num_txt_tokens, ...], image_hidden_states], dim=1)
 
             # Apply cue adapter if enabled
-            if self.cue_adapters is not None and image_seq_len is not None and block_id in self.cue_adapter_indices:
+            if self.cue_adapters is not None and block_id in self.cue_adapter_indices:
                 adapter_idx = self.cue_adapter_indices.index(block_id)
                 image_hidden_states = hidden_states[:, num_txt_tokens:, ...]
 
-                # Split into three images: target, degraded, reference
+                degraded_tokens = aligned_degraded_tokens(
+                    image_hidden_states, image_seq_len, target_grid_size, edit_grid_sizes
+                )
                 target_tokens = image_hidden_states[:, :image_seq_len, :]
-                degraded_tokens = image_hidden_states[:, image_seq_len:2*image_seq_len, :]
-                reference_tokens = image_hidden_states[:, 2*image_seq_len:, :]
 
                 # Apply cue adapter (modifies target using degraded as cue)
                 target_tokens = self.cue_adapters[adapter_idx](
@@ -1131,16 +1152,12 @@ class Flux2DiT(torch.nn.Module):
                     temb
                 )
 
-                # Reconstruct: modified target + original degraded + original reference
-                image_hidden_states = torch.cat([
-                    target_tokens,
-                    degraded_tokens,
-                    reference_tokens,
-                ], dim=1)
-
+                # Only the cue branch is resampled. Keep all edit tokens at their
+                # original positions for attention, RoPE and Plücker conditioning.
                 hidden_states = torch.cat([
                     hidden_states[:, :num_txt_tokens, ...],
-                    image_hidden_states
+                    target_tokens,
+                    image_hidden_states[:, image_seq_len:, :],
                 ], dim=1)
 
             hidden_states = gradient_checkpoint_forward(
