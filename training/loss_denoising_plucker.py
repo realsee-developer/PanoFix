@@ -1,68 +1,48 @@
-"""DiffSynth-Studio (Apache-2.0), adapted for PanoFix pixel and perceptual supervision."""
-from diffsynth.diffusion.base_pipeline import BasePipeline
+"""Flow matching and image-space supervision for PanoFix."""
 import torch
+import torch.nn.functional as F
+from einops import rearrange
+
+from diffsynth.diffusion.base_pipeline import BasePipeline
 
 
 def FlowMatchSFTLossPlucker(pipe: BasePipeline, **inputs):
     if "lora" in inputs:
-        # Image-to-LoRA models need to load lora here.
         pipe.clear_lora(verbose=0)
         pipe.load_lora(pipe.dit, state_dict=inputs["lora"], hotload=True, verbose=0)
 
-    max_timestep_boundary = int(inputs.get("max_timestep_boundary", 1) * len(pipe.scheduler.timesteps))
-    min_timestep_boundary = int(inputs.get("min_timestep_boundary", 0) * len(pipe.scheduler.timesteps))
-
-    timestep_id = torch.randint(min_timestep_boundary, max_timestep_boundary, (1,))
-    timestep = pipe.scheduler.timesteps[timestep_id].to(dtype=pipe.torch_dtype, device=pipe.device)
-
-    noise = torch.randn_like(inputs["input_latents"]) * inputs.get("noise_scale", 1.0)
-    inputs["latents"] = pipe.scheduler.add_noise(inputs["input_latents"], noise, timestep)
-    training_target = pipe.scheduler.training_target(inputs["input_latents"], noise, timestep)
-
-    if "first_frame_latents" in inputs:
-        inputs["latents"][:, :, 0:1] = inputs["first_frame_latents"]
-
+    # Paper time runs from noise to data. FLUX.2 uses sigma = 1 - t and
+    # predicts the opposite velocity, so convert at the model boundary.
+    clean = inputs["input_latents"].float()
+    t = torch.rand(1, device=clean.device)
+    noise = torch.randn_like(clean)
+    noisy = (1 - t) * noise + t * clean
+    inputs["latents"] = noisy.to(pipe.torch_dtype)
     models = {name: getattr(pipe, name) for name in pipe.in_iteration_models}
-    noise_pred = pipe.model_fn(**models, **inputs, timestep=timestep)
+    velocity = -pipe.model_fn(**models, **inputs, timestep=(1 - t) * 1000).float()
+    flow_loss = F.mse_loss(velocity, clean - noise)
+    if not inputs.get("use_pixel_loss", True):
+        return flow_loss
 
-    if "first_frame_latents" in inputs:
-        noise_pred = noise_pred[:, :, 1:]
-        training_target = training_target[:, :, 1:]
+    # Decode only the prediction. Both auxiliary targets are the original RGB.
+    estimate = noisy + (1 - t) * velocity
+    h, w = inputs["height"] // 16, inputs["width"] // 16
+    latent = rearrange(estimate, "b (h w) c -> b c h w", h=h, w=w)
+    pipe.load_models_to_device(["vae"])
+    prediction = pipe.vae.decode(latent.to(pipe.torch_dtype)).float()
+    target = pipe.preprocess_image(inputs["input_image"], torch_dtype=torch.float32)
+    if target.shape != prediction.shape:
+        raise ValueError("Target RGB and decoded prediction must have identical shapes")
 
-    noise_loss = torch.nn.functional.mse_loss(noise_pred.float(), training_target.float())
-    noise_loss = noise_loss * pipe.scheduler.training_weight(timestep)
-    loss = noise_loss
-
-    # 添加像素级loss
-    use_pixel_loss = inputs.get("use_pixel_loss", False)
-    if use_pixel_loss:
-        from einops import rearrange
+    if not hasattr(FlowMatchSFTLossPlucker, "lpips_fn"):
         import lpips
-
-        if not hasattr(FlowMatchSFTLossPlucker, 'lpips_fn'):
-            FlowMatchSFTLossPlucker.lpips_fn = lpips.LPIPS(net='alex').to(pipe.device)
-
-        # 预测干净的latent (Flow Matching: x_0 = x_t - sigma * v_pred)
-        timestep_id = torch.argmin((pipe.scheduler.timesteps - timestep.to(pipe.scheduler.timesteps.device)).abs())
-        sigma = pipe.scheduler.sigmas[timestep_id]
-        predicted_latent = inputs["latents"] - sigma * noise_pred
-
-        # 解码到图像空间
-        pipe.load_models_to_device(['vae'])
-        h, w = inputs["height"] // 16, inputs["width"] // 16
-        pred_latents_2d = rearrange(predicted_latent, "B (H W) C -> B C H W", H=h, W=w)
-        target_latents_2d = rearrange(inputs["input_latents"], "B (H W) C -> B C H W", H=h, W=w)
-
-        pred_image = pipe.vae.decode(pred_latents_2d)
-        target_image = pipe.vae.decode(target_latents_2d)
-
-        # 计算像素级loss
-        l2_loss = torch.nn.functional.mse_loss(pred_image.float(), target_image.float())
-        lpips_loss = FlowMatchSFTLossPlucker.lpips_fn(pred_image.float(), target_image.float()).mean()
-
-        pixel_loss_weight = inputs.get("pixel_loss_weight", 0.1)
-        lpips_weight = inputs.get("lpips_weight", 0.1)
-        loss = loss + pixel_loss_weight * (l2_loss + lpips_weight * lpips_loss)
-        loss._loss_components = {'noise': noise_loss.item(), 'l2': l2_loss.item(), 'lpips': lpips_loss.item()}
-
+        FlowMatchSFTLossPlucker.lpips_fn = lpips.LPIPS(net="alex").eval().requires_grad_(False)
+    metric = FlowMatchSFTLossPlucker.lpips_fn.to(prediction.device)
+    with torch.autocast(device_type=prediction.device.type, enabled=False):
+        l2_loss = F.mse_loss(prediction, target)
+        lpips_loss = metric(prediction, target).mean()
+    loss = (flow_loss
+            + inputs.get("pixel_loss_weight", 0.1) * l2_loss
+            + inputs.get("lpips_weight", 0.1) * lpips_loss)
+    loss._loss_components = {"noise": flow_loss.item(), "l2": l2_loss.item(), "lpips": lpips_loss.item()}
     return loss

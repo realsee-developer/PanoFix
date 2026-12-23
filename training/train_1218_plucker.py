@@ -1,11 +1,15 @@
+import argparse
+from functools import partial
 import os
 import torch
 import accelerate
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from PIL import Image
 from tqdm import tqdm
 from diffsynth.core import UnifiedDataset
 from diffsynth.diffusion import *
+from prompts import NORMAL_DEGRADED_PROMPT, SCAFFOLD_ONLY_PROMPT
 from train import Flux2ImageTrainingModule, flux2_parser
 from wandb_callbacks_1218 import WandbTrainer1218
 from loss_denoising_plucker import FlowMatchSFTLossPlucker
@@ -14,13 +18,6 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "../../../"))
 from diffsynth.models.plucker_embedding import generate_plucker_map, convert_path_to_cam
 
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
-
-NORMAL_DEGRADED_PROMPT = (
-    "Generate a high-quality panoramic image with the same viewpoint and layout as the first image. "
-    "The first image is degraded and should be used only for geometry, viewpoint, and composition. "
-    "Use the second image as a clean reference for texture, color, lighting, and visual details. "
-    "Do not copy blur or degradation from the first image."
-)
 
 DROPPED_DEGRADED_PROMPT = (
     "Generate a high-quality panoramic image for the target camera/viewpoint. "
@@ -38,17 +35,27 @@ class Flux2ImageTrainingModulePlucker(Flux2ImageTrainingModule):
         *args,
         use_plucker=True,
         use_cue_adapter=True,
-        plucker_adapter_dim=256,
+        plucker_adapter_dim=128,
         cue_adapter_dim=256,
         cue_adapter_blocks=[15, 30, 45],
-        degrade_drop_prob=0.1,
+        degrade_drop_prob=0.0,
+        reference_drop_prob=0.1,
         **kwargs
     ):
+        if not 0 <= reference_drop_prob <= 1 or not 0 <= degrade_drop_prob <= 1:
+            raise ValueError("Dropout probabilities must be between 0 and 1")
+        kwargs.setdefault("use_pixel_loss", True)
         super().__init__(*args, **kwargs)
+        self.reference_drop_prob = reference_drop_prob
         self.use_plucker = use_plucker
         self.degrade_drop_prob = degrade_drop_prob
         self.task_to_loss["sft"] = self._loss_fn
         self.task_to_loss["sft:train"] = self._loss_fn
+        if self.use_pixel_loss and self.use_gradient_checkpointing and self.pipe.vae is not None:
+            # Preserve gradients through the frozen decoder without retaining all 2K activations.
+            decoder = self.pipe.vae.decoder
+            decoder.gradient_checkpointing = True
+            decoder._gradient_checkpointing_func = partial(checkpoint, use_reentrant=False)
         if self.use_plucker:
             self.pipe.dit.enable_plucker_residual_adapters(
                 plucker_dim=6,
@@ -114,7 +121,7 @@ class Flux2ImageTrainingModulePlucker(Flux2ImageTrainingModule):
         raw_paths = data.get("edit_image_raw_paths")
         if raw_paths is None:
             return None
-        if not isinstance(raw_paths, list):
+        if not isinstance(raw_paths, (list, tuple)):
             raw_paths = [raw_paths]
         if len(raw_paths) != len(edit_images):
             raise ValueError(
@@ -147,20 +154,24 @@ class Flux2ImageTrainingModulePlucker(Flux2ImageTrainingModule):
         return torch.cat(all_tokens, dim=1)
 
     def get_pipeline_inputs(self, data):
-        degraded_pano = data["edit_image"][0] if isinstance(data["edit_image"], list) else data["edit_image"]
-        ref_photo = data["edit_image"][1] if isinstance(data["edit_image"], list) and len(data["edit_image"]) > 1 else None
-        drop_degraded = (
-            self.training
-            and self.degrade_drop_prob > 0
-            and torch.rand(()) < self.degrade_drop_prob
-        )
-        prompt = DROPPED_DEGRADED_PROMPT if drop_degraded else NORMAL_DEGRADED_PROMPT
-        if drop_degraded:
-            degraded_pano = Image.new(degraded_pano.mode, degraded_pano.size, color=0)
+        images = data["edit_image"]
+        edit_images = list(images) if isinstance(images, (list, tuple)) else [images]
+        if len(edit_images) not in (1, 2):
+            raise ValueError("Expected a degraded panorama and an optional reference")
 
-        edit_images = [degraded_pano]
-        if ref_photo is not None:
-            edit_images.append(ref_photo)
+        # Drop the entire reference stream before VAE encoding and ray construction.
+        if (self.training and len(edit_images) == 2 and self.reference_drop_prob > 0
+                and torch.rand(()) < self.reference_drop_prob):
+            edit_images = edit_images[:1]
+            if isinstance(data.get("edit_image_raw_paths"), (tuple, list)):
+                data = dict(data, edit_image_raw_paths=data["edit_image_raw_paths"][:1])
+
+        prompt = SCAFFOLD_ONLY_PROMPT if len(edit_images) == 1 else NORMAL_DEGRADED_PROMPT
+        # Optional scaffold ablation only when a reference is available.
+        if (self.training and len(edit_images) == 2 and self.degrade_drop_prob > 0
+                and torch.rand(()) < self.degrade_drop_prob):
+            prompt = DROPPED_DEGRADED_PROMPT
+            edit_images[0] = Image.new(edit_images[0].mode, edit_images[0].size, color=0)
 
         inputs_posi = {"prompt": prompt}
         inputs_nega = {"negative_prompt": ""}
@@ -179,11 +190,7 @@ class Flux2ImageTrainingModulePlucker(Flux2ImageTrainingModule):
             "lpips_weight": self.lpips_weight,
         }
         if self.use_plucker:
-            try:
-                inputs_shared["plucker_image_tokens"] = self.build_plucker_image_tokens(data, edit_images)
-            except Exception as e:
-                print(f"Warning: Failed to load Plucker map: {e}")
-                inputs_shared["plucker_image_tokens"] = None
+            inputs_shared["plucker_image_tokens"] = self.build_plucker_image_tokens(data, edit_images)
         return inputs_shared, inputs_posi, inputs_nega
 
 
@@ -196,12 +203,14 @@ def flux2_parser_plucker():
     parser.add_argument("--num_inference_steps", type=int, default=4)
     parser.add_argument("--wandb_run_name", type=str, default=None)
     parser.add_argument("--start_epoch", type=int, default=0)
-    parser.add_argument("--use_pixel_loss", action="store_true")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--use_pixel_loss", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--pixel_loss_weight", type=float, default=0.1)
     parser.add_argument("--lpips_weight", type=float, default=0.1)
     parser.add_argument("--use_plucker", action="store_true", help="Enable plucker residual fusion before single-stream blocks.")
-    parser.add_argument("--plucker_adapter_dim", type=int, default=256, help="Hidden width of the plucker residual adapter MLP.")
-    parser.add_argument("--degrade_drop_prob", type=float, default=0.1, help="Probability of replacing the degraded edit image with a black image during training.")
+    parser.add_argument("--plucker_adapter_dim", type=int, default=128, help="Hidden width of the plucker residual adapter MLP.")
+    parser.add_argument("--reference_drop_prob", type=float, default=0.1, help="Training probability of omitting the reference panorama and its rays.")
+    parser.add_argument("--degrade_drop_prob", type=float, default=0.0, help="Probability of replacing the degraded edit image with a black image during training.")
     parser.add_argument(
         "--plucker_latent_channels",
         type=int,
@@ -220,7 +229,7 @@ def launch_training_task_1218(accelerator, dataset, model, trainer, args):
 
     optimizer_class = get_optimizer_class(args.customized_optimizer)
     optimizer = optimizer_class(model.trainable_modules(), lr=args.learning_rate, weight_decay=args.weight_decay)
-    scheduler = torch.optim.lr_scheduler.ConstantLR(optimizer)
+    scheduler = torch.optim.lr_scheduler.ConstantLR(optimizer, factor=1.0)
     dataloader = torch.utils.data.DataLoader(dataset, shuffle=True, collate_fn=lambda x: x[0], num_workers=args.dataset_num_workers)
 
     if args.enable_model_cpu_offload:
@@ -262,6 +271,8 @@ if __name__ == "__main__":
         gradient_accumulation_steps=args.gradient_accumulation_steps,
         kwargs_handlers=[accelerate.DistributedDataParallelKwargs(find_unused_parameters=args.find_unused_parameters)],
     )
+    accelerate.utils.set_seed(args.seed)
+
     class DatasetWithPaths(UnifiedDataset):
         def __getitem__(self, data_id):
             data = super().__getitem__(data_id)
@@ -312,6 +323,7 @@ if __name__ == "__main__":
         use_plucker=args.use_plucker,
         plucker_adapter_dim=args.plucker_adapter_dim,
         degrade_drop_prob=args.degrade_drop_prob,
+        reference_drop_prob=args.reference_drop_prob,
         use_cue_adapter=args.use_cue_adapter,
         cue_adapter_dim=args.cue_adapter_dim,
         cue_adapter_blocks=args.cue_adapter_blocks,
@@ -332,5 +344,6 @@ if __name__ == "__main__":
         eval_viz_num=args.eval_viz_num,
         num_inference_steps=args.num_inference_steps,
         train_dataset=dataset,
+        seed=args.seed,
     )
     launch_training_task_1218(accelerator, dataset, model, trainer, args=args)

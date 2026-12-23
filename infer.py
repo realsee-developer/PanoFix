@@ -1,4 +1,4 @@
-"""PanoFix restoration of one equirectangular panorama with a posed reference."""
+"""PanoFix restoration of one equirectangular panorama with an optional posed reference."""
 import argparse
 from functools import partial
 import hashlib
@@ -9,7 +9,8 @@ from PIL import Image, ImageChops
 import torch
 import torch.nn.functional as F
 
-PROMPT = "Generate a high-quality panoramic image with the same viewpoint and layout as the first image. The first image is degraded and should be used only for geometry, viewpoint, and composition. Use the second image as a clean reference for texture, color, lighting, and visual details. Do not copy blur or degradation from the first image."
+from training.prompts import NORMAL_DEGRADED_PROMPT as PROMPT, SCAFFOLD_ONLY_PROMPT
+
 CHECKPOINT_SHA256 = "514bf85fb9b6e76d1cf343f4900bcf596721dbab2a5718b8c6e9c1919494041e"
 
 
@@ -96,7 +97,7 @@ def add_seam_support(pipe):
     state = {}
 
     def both_edits(pipe, edit_image, edit_image_auto_resize):
-        assert edit_image_auto_resize and len(edit_image) == 2
+        assert edit_image_auto_resize and len(edit_image) in (1, 2)
         # Rotate both full panoramas before encoding either view.
         shifted = [ImageChops.offset(im, im.width // 2, 0) for im in edit_image]
         second = encode(pipe, shifted, True)
@@ -166,8 +167,11 @@ def restore(pipe, raw, reference, target_cam, reference_cam):
     from diffsynth.pipelines.flux2_image import Flux2Unit_EditImageEmbedder
 
     size = (2048, 1024)
+    if (reference is None) != (reference_cam is None):
+        raise ValueError("Supply both the reference and its camera, or omit both")
     images = []
-    for path in (raw, reference):
+    paths = (raw,) if reference is None else (raw, reference)
+    for path in paths:
         with Image.open(path) as im:
             images.append(im.convert("RGB").resize(size, Image.Resampling.BILINEAR))
     unit = Flux2Unit_EditImageEmbedder()
@@ -191,7 +195,7 @@ def restore(pipe, raw, reference, target_cam, reference_cam):
     pipe.cue_calls = 0
     try:
         result = pipe(
-            prompt=PROMPT,
+            prompt=SCAFFOLD_ONLY_PROMPT if reference is None else PROMPT,
             input_image=None,
             edit_image=images,
             height=size[1],
@@ -216,13 +220,15 @@ def main():
         "base",
         "checkpoint",
         "raw",
-        "reference",
         "target-cam",
-        "reference-cam",
         "output",
     ):
         parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--reference", type=Path)
+    parser.add_argument("--reference-cam", type=Path)
     args = parser.parse_args()
+    if (args.reference is None) != (args.reference_cam is None):
+        parser.error("--reference and --reference-cam must be provided together")
     if args.output.suffix.lower() != ".png" or args.output.exists():
         parser.error("--output must be a new PNG file")
     for path in (
@@ -232,7 +238,7 @@ def main():
         args.target_cam,
         args.reference_cam,
     ):
-        if not path.is_file():
+        if path is not None and not path.is_file():
             parser.error(f"Missing input {path}")
     pipe = load_pipeline(args.base, args.checkpoint)
     add_seam_support(pipe)

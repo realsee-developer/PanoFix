@@ -7,6 +7,7 @@ from accelerate import Accelerator
 from diffsynth.core import UnifiedDataset
 from diffsynth.diffusion.training_module import DiffusionTrainingModule
 from diffsynth.metrics.lpips import LPIPSMetric
+from prompts import NORMAL_DEGRADED_PROMPT, SCAFFOLD_ONLY_PROMPT
 
 
 def _to_scalar(value):
@@ -74,6 +75,7 @@ class WandbTrainer1218:
         eval_viz_num: int = 10,
         num_inference_steps: int = 4,
         train_dataset: torch.utils.data.Dataset = None,
+        seed: int = 42,
     ):
         import wandb
 
@@ -90,6 +92,7 @@ class WandbTrainer1218:
         self.loss_history = []
         self.lpips_metric = None
         self.train_dataset = train_dataset
+        self.seed = seed
 
         self.run = self.wandb.init(
             project=os.environ.get("WANDB_PROJECT", wandb_project),
@@ -154,7 +157,7 @@ class WandbTrainer1218:
             edit_image = [edit_image]
 
         inputs_posi = {
-            "prompt": data.get("prompt", "remove the degradation"),
+            "prompt": SCAFFOLD_ONLY_PROMPT if len(edit_image) == 1 else NORMAL_DEGRADED_PROMPT,
             "kv_cache": None,
             "extra_text_embedding": None,
         }
@@ -172,7 +175,7 @@ class WandbTrainer1218:
             "edit_image_auto_resize": True,
             "height": self.height,
             "width": self.width,
-            "seed": 0,
+            "seed": self.seed,
             "rand_device": pipe.device,
             "initial_noise": None,
             "num_inference_steps": self.num_inference_steps,
@@ -187,11 +190,7 @@ class WandbTrainer1218:
                 unit, pipe, inputs_shared, inputs_posi, inputs_nega
             )
         if hasattr(model, "build_plucker_image_tokens") and getattr(model, "use_plucker", False):
-            try:
-                inputs_shared["plucker_image_tokens"] = model.build_plucker_image_tokens(data, edit_image)
-            except Exception as e:
-                print(f"Warning: Failed to build Plucker tokens for viz/eval: {e}")
-                inputs_shared["plucker_image_tokens"] = None
+            inputs_shared["plucker_image_tokens"] = model.build_plucker_image_tokens(data, edit_image)
 
         pipe.load_models_to_device(pipe.in_iteration_models)
         models = {name: getattr(pipe, name) for name in pipe.in_iteration_models}
