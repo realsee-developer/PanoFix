@@ -11,6 +11,7 @@ import torch.nn.functional as F
 
 from training.prompts import NORMAL_DEGRADED_PROMPT as PROMPT, SCAFFOLD_ONLY_PROMPT
 
+TACA20_SHA256 = "9fa1ddccb3482d02b889c7798ee343bb15c2848712ce069d1b375c0d424855fe"
 CHECKPOINT_SHA256 = "514bf85fb9b6e76d1cf343f4900bcf596721dbab2a5718b8c6e9c1919494041e"
 
 
@@ -18,8 +19,14 @@ def load_pipeline(base, checkpoint):
     """Load Klein and the exact LoRA, Plücker and cue adapter tensors."""
     if not torch.cuda.is_available():
         raise RuntimeError("A CUDA GPU with BF16 support is required")
-    if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != CHECKPOINT_SHA256:
-        raise ValueError("Expected the PanoFix step-9000 adapter checkpoint")
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    if digest == TACA20_SHA256:
+        block_indices, expected_tensors = None, 480
+    elif digest == CHECKPOINT_SHA256:
+        # Keep the original module slots so step-9000 tensors retain their names.
+        block_indices, expected_tensors = [15, 30, 45], 310
+    else:
+        raise ValueError("Expected panofix-taca20.safetensors or step-9000.safetensors")
     from safetensors.torch import load_file
     from peft import LoraConfig, inject_adapter_in_model
     from diffsynth.pipelines.flux2_image import Flux2ImagePipeline, ModelConfig
@@ -53,13 +60,20 @@ def load_pipeline(base, checkpoint):
         LoraConfig(r=32, lora_alpha=32, target_modules=targets), pipe.dit
     )
     pipe.dit.enable_plucker_residual_adapters(plucker_dim=6, adapter_dim=128)
-    pipe.dit.enable_cue_adapters(adapter_dim=256, block_indices=[15, 30, 45])
+    pipe.dit.enable_cue_adapters(adapter_dim=256, block_indices=block_indices)
+    if digest == TACA20_SHA256 and pipe.dit.cue_adapter_indices != list(range(20)):
+        raise ValueError("Expected all 20 Klein 4B single-stream blocks")
     pipe.dit.to(device=device, dtype=torch.bfloat16)
-    _, unexpected = pipe.dit.load_state_dict(state, strict=False)
-    if unexpected or len(state) != 310:
+    missing, unexpected = pipe.dit.load_state_dict(state, strict=False)
+    missing_adapters = [
+        key for key in missing
+        if key.startswith(("cue_adapters.", "plucker_residual_adapters.")) or ".lora_" in key
+    ]
+    if missing_adapters or unexpected or len(state) != expected_tensors:
         raise ValueError("Unexpected adapter state")
     current = pipe.dit.state_dict()
-    assert all(torch.equal(current[key].cpu(), value) for key, value in state.items())
+    if any(not torch.equal(current[k].cpu(), v) for k, v in state.items()):
+        raise RuntimeError("Loaded adapter tensors differ from the checkpoint")
     pipe.requires_grad_(False)
     for name in ["dit", "vae", "text_encoder", "text_encoder_qwen3"]:
         module = getattr(pipe, name, None)
@@ -68,11 +82,14 @@ def load_pipeline(base, checkpoint):
     pipe.cue_calls = 0
 
     def check_grid(module, args):
-        pipe.cue_calls += 1
+        # Count one pass per longitude, regardless of the number of active blocks.
+        if module is pipe.dit.cue_adapters[0]:
+            pipe.cue_calls += 1
         if args[0].shape != args[1].shape or args[0].shape[1] != 8192:
             raise RuntimeError("Incompatible cue token layout")
 
-    pipe.dit.cue_adapters[0].register_forward_pre_hook(check_grid)
+    for adapter in pipe.dit.cue_adapters:
+        adapter.register_forward_pre_hook(check_grid)
 
     def check_finite(module, args, output):
         if not torch.isfinite(output).all():

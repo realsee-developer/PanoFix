@@ -1023,18 +1023,22 @@ class Flux2DiT(torch.nn.Module):
     def enable_cue_adapters(
         self,
         adapter_dim: int = 256,
-        block_indices: List[int] = [15, 30, 45]
+        block_indices: Optional[List[int]] = None,
     ) -> 'Flux2DiT':
         """
         Enable cue adapters on specified single blocks.
 
         Args:
             adapter_dim: Adapter hidden dimension
-            block_indices: List of block indices to apply adapter
+            block_indices: Single-stream block indices, or all blocks by default.
 
         Returns:
             self (for chaining)
         """
+        if block_indices is None:
+            block_indices = list(range(len(self.single_transformer_blocks)))
+        else:
+            block_indices = list(block_indices)
         self.cue_adapter_indices = block_indices
         self.cue_adapters = nn.ModuleList([
             TargetAlignedCueAdapter(
